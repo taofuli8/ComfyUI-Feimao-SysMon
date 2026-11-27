@@ -1,3 +1,5 @@
+> **推荐关注我的 B 站主页**，更多 ComfyUI 工作流教程与插件更新都在这里：**B站：肥猫AIGC：https://space.bilibili.com/280681975**
+
 # ComfyUI-Feimao-SysMon
 
 肥猫工作台出品的 **ComfyUI 实时系统监控插件**：在 ComfyUI 顶栏常驻显示 CPU、内存、GPU、显存四项占用，点开还有一个环形仪表盘面板，并能一键卸载模型、释放内存 / 显存。
