@@ -134,6 +134,50 @@ const CSS = `
   .fm-note.bad { background: rgba(224,92,74,.13); color: #e9a79c; }
   .fm-note.bad i { background: #e05c4a; }
   .fm-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; padding-top: 9px; border-top: 1px solid rgba(255,255,255,.09); font-size: 10px; color: #8c857a; }
+
+  /* 面板头右侧的模式切换按钮 */
+  .fm-panel-head-right { display: flex; align-items: center; gap: 10px; }
+  .fm-mode-btn {
+    padding: 3px 8px; font-size: 10px; font-weight: 650;
+    color: #d69e50; background: rgba(214,158,80,.1);
+    border: 1px solid rgba(214,158,80,.38); border-radius: 6px;
+    cursor: pointer; transition: background .15s ease, border-color .15s ease;
+  }
+  .fm-mode-btn:hover { background: rgba(214,158,80,.22); border-color: rgba(214,158,80,.7); }
+
+  /* 极简模式：双行胶囊监控条（显存 / 内存 + 全部卸） */
+  .fm-slim {
+    display: none; align-items: center; gap: 7px;
+    height: 46px; padding: 0 7px 0 9px;
+    background: rgba(20,20,21,.95); border: 1px solid rgba(255,255,255,.1);
+    border-radius: 13px; box-shadow: 0 2px 10px rgba(0,0,0,.38);
+    color: #e8e6e2;
+  }
+  .fm-sysmon.mode-slim { height: 46px; }
+  .fm-sysmon.mode-slim .fm-bar { display: none !important; }
+  .fm-sysmon.mode-slim .fm-slim { display: flex; }
+  .fm-slim-stats { display: flex; flex-direction: column; justify-content: center; gap: 5px; }
+  .fm-slim-row { display: flex; align-items: center; gap: 6px; height: 14px; }
+  .fm-slim-label { width: 24px; font-size: 11px; font-weight: 800; letter-spacing: .04em; color: #e0a83e; }
+  .fm-slim-bar { width: 64px; height: 6px; border-radius: 4px; background: rgba(255,255,255,.14); overflow: hidden; }
+  .fm-slim-bar b { display: block; height: 100%; width: 0; border-radius: 4px; transition: width .45s ease, background .3s ease; }
+  .fm-slim-val { min-width: 64px; font-size: 12px; font-weight: 750; font-variant-numeric: tabular-nums; color: #f1eee8; white-space: nowrap; }
+  .fm-slim-btn {
+    height: 30px; padding: 0 11px; margin-left: 2px;
+    background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.12);
+    border-radius: 9px; color: #e0a83e; font-size: 11px; font-weight: 800;
+    letter-spacing: .04em; cursor: pointer; white-space: nowrap;
+    transition: border-color .15s ease, background .15s ease;
+  }
+  .fm-slim-btn:hover:not(:disabled) { border-color: rgba(214,158,80,.6); background: rgba(214,158,80,.12); }
+  .fm-slim-btn:disabled { opacity: .55; cursor: default; }
+  .fm-slim-btn.is-busy { opacity: .6; cursor: default; color: #9d968b; }
+  .fm-slim-more {
+    width: 22px; height: 30px; padding: 0; flex: 0 0 22px;
+    background: transparent; border: 0; border-radius: 6px;
+    color: #9d968b; font-size: 15px; line-height: 1; cursor: pointer;
+  }
+  .fm-slim-more:hover { color: #e0a83e; background: rgba(255,255,255,.06); }
 `;
 
 const RING_LEN = 2 * Math.PI * 32; // r=32 -> 201.06
@@ -167,6 +211,26 @@ let root = null;
 let panel = null;
 let busy = false;
 
+// 显示模式：detail（四指标 + 环形面板） / slim（双行极简胶囊条），刷新后保持
+const MODE_KEY = "feimao-sysmon-mode";
+let slimMode = false;
+try { slimMode = localStorage.getItem(MODE_KEY) === "slim"; } catch (err) { slimMode = false; }
+
+function applyMode(openDetail) {
+  if (!root || !panel) return;
+  root.classList.toggle("mode-slim", slimMode);
+  if (slimMode) {
+    root.classList.remove("open");
+    panel.hidden = true;
+  } else if (openDetail) {
+    root.classList.add("open");
+    panel.hidden = false;
+  }
+  const toggle = root.querySelector("#fm-mode-btn");
+  if (toggle) toggle.textContent = slimMode ? "详细模式" : "极简模式";
+  try { localStorage.setItem(MODE_KEY, slimMode ? "slim" : "detail"); } catch (err) { /* ignore */ }
+}
+
 function ensureStyle() {
   if (document.getElementById(STYLE_ID)) return;
   const style = document.createElement("style");
@@ -188,9 +252,23 @@ function buildUI(anchor) {
         <svg class="fm-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
       </button>
     </div>
+    <div class="fm-slim" id="fm-slim">
+      <div class="fm-slim-stats">
+        <div class="fm-slim-row"><span class="fm-slim-label">显存</span><span class="fm-slim-bar"><b id="fm-slim-bar-vram"></b></span><span class="fm-slim-val" id="fm-slim-vram">--</span></div>
+        <div class="fm-slim-row"><span class="fm-slim-label">内存</span><span class="fm-slim-bar"><b id="fm-slim-bar-mem"></b></span><span class="fm-slim-val" id="fm-slim-mem">--</span></div>
+      </div>
+      <button class="fm-slim-btn" id="fm-slim-free" type="button" title="一键卸载内存和显存">全部卸</button>
+      <button class="fm-slim-more" id="fm-slim-more" type="button" title="切回详细模式">⋮</button>
+    </div>
     <div class="fm-toast" id="fm-toast"></div>
     <div class="fm-panel" id="fm-panel" hidden>
-      <div class="fm-panel-head"><span class="fm-panel-title">系统资源</span><span class="fm-live"><i></i>实时 · 每 2 秒刷新</span></div>
+      <div class="fm-panel-head">
+        <span class="fm-panel-title">系统资源</span>
+        <span class="fm-panel-head-right">
+          <button class="fm-mode-btn" id="fm-mode-btn" type="button" title="切换到极简监控条">极简模式</button>
+          <span class="fm-live"><i></i>实时 · 每 2 秒刷新</span>
+        </span>
+      </div>
       <div class="fm-gpu-name" id="fm-gpu-name">检测中…</div>
       <div class="fm-grid">${gaugeMarkup("cpu", "CPU")}${gaugeMarkup("mem", "内存")}${gaugeMarkup("gpu", "GPU")}${gaugeMarkup("vram", "显存")}</div>
       <div class="fm-actions">
@@ -233,6 +311,22 @@ function buildUI(anchor) {
     event.stopPropagation();
     freeResources("all");
   });
+  root.querySelector("#fm-mode-btn").addEventListener("click", (event) => {
+    event.stopPropagation();
+    slimMode = true;
+    applyMode();
+  });
+  root.querySelector("#fm-slim-more").addEventListener("click", (event) => {
+    event.stopPropagation();
+    slimMode = false;
+    applyMode(true);
+    poll();
+  });
+  root.querySelector("#fm-slim-free").addEventListener("click", (event) => {
+    event.stopPropagation();
+    freeResources("all");
+  });
+  applyMode();
   poll();
   setInterval(poll, 2000);
 }
@@ -261,6 +355,24 @@ function setGauge(key, value, sub) {
   subEl.textContent = sub;
 }
 
+// 极简条：显存显示「已用/总量 G」，内存显示「已用 G / 占用%」，与截图一致
+function setSlim(vram, mem, vramUsed, vramTotal, memUsed) {
+  if (!root) return;
+  const vv = root.querySelector("#fm-slim-vram");
+  const mv = root.querySelector("#fm-slim-mem");
+  const vb = root.querySelector("#fm-slim-bar-vram");
+  const mb = root.querySelector("#fm-slim-bar-mem");
+  if (!vv || !mv || !vb || !mb) return;
+  vv.textContent = vramUsed + "/" + vramTotal + "G";
+  mv.textContent = memUsed + "/" + Math.round(mem) + "%";
+  const vp = Math.max(0, Math.min(100, vram));
+  const mp = Math.max(0, Math.min(100, mem));
+  vb.style.width = vp + "%";
+  vb.style.background = loadColor(vp, "#e05c4a");
+  mb.style.width = mp + "%";
+  mb.style.background = loadColor(mp, "#e0a83e");
+}
+
 function shortGpuName(name) {
   return String(name || "").replace("NVIDIA GeForce ", "").replace("NVIDIA ", "");
 }
@@ -275,6 +387,7 @@ async function poll() {
     const data = await res.json();
     const cpu = Number(data.cpu?.percent) || 0;
     const mem = Number(data.mem?.percent) || 0;
+    const memUsed = Number(data.mem?.used_gb) || 0;
     const gpuOk = Boolean(data.gpu?.ok);
     const gpu = gpuOk ? Number(data.gpu.percent) || 0 : 0;
     const vramTotal = Number(data.gpu?.vram_total_gb) || 0;
@@ -285,6 +398,7 @@ async function poll() {
     setMini("mem", mem);
     setMini("gpu", gpu);
     setMini("vram", vram);
+    setSlim(vram, mem, vramUsed, vramTotal, memUsed);
 
     if (panel && !panel.hidden) {
       setGauge("cpu", cpu, (data.cpu?.cores || 0) + " 核 · " + (data.cpu?.freq || 0) + " GHz");
@@ -299,6 +413,12 @@ async function poll() {
     ["cpu", "mem", "gpu", "vram"].forEach((key) => {
       const text = root.querySelector("#fm-" + key);
       const bar = root.querySelector("#fm-bar-" + key);
+      if (text) text.textContent = "--";
+      if (bar) bar.style.width = "0%";
+    });
+    ["vram", "mem"].forEach((key) => {
+      const text = root.querySelector("#fm-slim-" + key);
+      const bar = root.querySelector("#fm-slim-bar-" + key);
       if (text) text.textContent = "--";
       if (bar) bar.style.width = "0%";
     });
@@ -326,10 +446,13 @@ async function freeResources(mode) {
   const ramBtn = root.querySelector("#fm-free-ram");
   const vramBtn = root.querySelector("#fm-free-vram");
   const sweepBtn = root.querySelector("#fm-sweep");
+  const slimBtn = root.querySelector("#fm-slim-free");
   const note = root.querySelector("#fm-free-note");
   const text = root.querySelector("#fm-free-text");
-  const btn = mode === "ram" ? ramBtn : mode === "vram" ? vramBtn : sweepBtn;
-  [ramBtn, vramBtn, sweepBtn].forEach((b) => { if (b) b.disabled = true; });
+  const btn = mode === "ram" ? ramBtn
+    : mode === "vram" ? vramBtn
+    : (slimMode ? slimBtn : sweepBtn);
+  [ramBtn, vramBtn, sweepBtn, slimBtn].forEach((b) => { if (b) b.disabled = true; });
   btn.classList.add("is-busy");
   note.className = "fm-note";
   text.textContent = mode === "ram" ? "正在卸载内存…" : mode === "vram" ? "正在卸载显存…" : "正在一键清理内存和显存…";
@@ -355,7 +478,7 @@ async function freeResources(mode) {
     note.classList.add("bad");
     if (mode === "all") showToast(msg, false);
   } finally {
-    [ramBtn, vramBtn, sweepBtn].forEach((b) => { if (b) b.disabled = false; });
+    [ramBtn, vramBtn, sweepBtn, slimBtn].forEach((b) => { if (b) b.disabled = false; });
     btn.classList.remove("is-busy");
     freeBusy = false;
     poll();
