@@ -1,5 +1,7 @@
 /* 肥猫工作台 · ComfyUI 实时系统监控
- * 隐藏 Crystools 徽章，在顶栏注入同款四指标 + 环形面板。深色主题适配。
+ * 顶栏四指标 + 环形面板。不依赖 Crystools。
+ * 新版前端挂到 legacy-topbar-container（Vue 不会清掉这个槽）；
+ * 旧版挂到 .comfy-menu。两者都没有时，固定在右上角，槽位出现后再挪回去。
  */
 import { app } from "../../../scripts/app.js";
 
@@ -12,7 +14,8 @@ const CSS = `
   .actionbar-container button[aria-label="卸载已加载的模型，腾出显存"],
   .actionbar-container button[aria-label="卸载模型，并清空执行缓存"] { display: none !important; }
 
-  .fm-sysmon { position: relative; display: flex; align-items: center; height: 30px; }
+  .fm-sysmon { position: relative; display: flex; align-items: center; align-self: center; height: 30px; flex: 0 0 auto; z-index: 20; }
+  .fm-sysmon.fm-float { position: fixed; top: 14px; right: 16px; z-index: 10000; }
   .fm-trigger {
     display: flex; align-items: center; gap: 2px;
     height: 30px; padding: 0 8px 0 4px;
@@ -239,7 +242,7 @@ function ensureStyle() {
   document.head.appendChild(style);
 }
 
-function buildUI(anchor) {
+function buildUI() {
   if (root) return;
   ensureStyle();
   root = document.createElement("div");
@@ -282,7 +285,6 @@ function buildUI(anchor) {
       <div class="fm-note" id="fm-free-note"><i></i><span id="fm-free-text">可随时清理缓存模型与显存，不影响已保存的作品</span></div>
       <div class="fm-foot"><span id="fm-temp">GPU 温度 —</span><span id="fm-updated">—</span></div>
     </div>`;
-  anchor.parentElement.insertBefore(root, anchor);
   panel = root.querySelector("#fm-panel");
   const trigger = root.querySelector("#fm-trigger");
   trigger.addEventListener("click", (event) => {
@@ -500,19 +502,35 @@ function hideNativeFreeButtons() {
   });
 }
 
+const FLOAT_DELAY_MS = 4000;
+let floatAfter = 0;
+
+function mountHost() {
+  return document.querySelector('[data-testid="legacy-topbar-container"]')
+    || document.querySelector(".comfy-menu");
+}
+
 function tryMount() {
-  // 优先插到 Crystools 前面（旧版）；新版前端改用 actionbar 顶栏容器。
-  let anchor = document.getElementById("crystools-monitors-root");
-  if (anchor && anchor.parentElement) {
-    buildUI(anchor);
-    return true;
+  buildUI();
+  if (!root) return false;
+  const legacy = document.querySelector('[data-testid="legacy-topbar-container"]');
+  const menu = document.querySelector(".comfy-menu");
+  const host = legacy || menu;
+  if (host) {
+    root.classList.remove("fm-float");
+    if (legacy) {
+      if (root.parentElement !== legacy) legacy.appendChild(root);
+    } else if (root.parentElement !== menu || menu.firstElementChild !== root) {
+      menu.insertBefore(root, menu.firstChild);
+    }
+    return root.isConnected;
   }
-  anchor = document.querySelector(".actionbar-container");
-  if (anchor && anchor.parentElement && !anchor.parentElement.querySelector(".fm-sysmon")) {
-    buildUI(anchor);
-    return true;
-  }
-  return false;
+  // 不插到 actionbar 旁边：那个节点归 Vue 管，刷新会被删掉。
+  if (!floatAfter) floatAfter = Date.now() + FLOAT_DELAY_MS;
+  if (Date.now() < floatAfter) return false;
+  root.classList.add("fm-float");
+  if (root.parentElement !== document.body) document.body.appendChild(root);
+  return root.isConnected;
 }
 
 app.registerExtension({
@@ -520,11 +538,13 @@ app.registerExtension({
   async setup() {
     ensureStyle();
     hideNativeFreeButtons();
-    if (!tryMount()) {
-      const timer = setInterval(() => {
-        if (tryMount()) clearInterval(timer);
-      }, 500);
-      setTimeout(() => clearInterval(timer), 20000);
-    }
+    tryMount();
+    // 焦点模式和切页会拆掉顶栏，槽位回来后重新挂上。
+    setInterval(() => {
+      hideNativeFreeButtons();
+      const host = mountHost();
+      const placed = host && root && root.parentElement === host;
+      if (!placed) tryMount();
+    }, 1000);
   },
 });
