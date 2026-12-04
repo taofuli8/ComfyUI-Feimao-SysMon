@@ -7,6 +7,9 @@ import { app } from "../../../scripts/app.js";
 
 const STYLE_ID = "feimao-sysmon-style";
 const CSS = `
+  /* 把监控条和菜单按钮排成一行，避免顶栏变成上下两行错位 */
+  [data-testid="legacy-topbar-container"] { display: flex !important; align-items: center !important; gap: 8px; }
+
   /* 隐藏 Crystools 原有资源徽章 */
   #crystools-monitors-root { display: none !important; }
 
@@ -519,7 +522,10 @@ function tryMount() {
   if (host) {
     root.classList.remove("fm-float");
     if (legacy) {
-      if (root.parentElement !== legacy) legacy.appendChild(root);
+      // 放到旧菜单槽位的最前面，让监控条排在最左侧
+      if (root.parentElement !== legacy || legacy.firstElementChild !== root) {
+        legacy.insertBefore(root, legacy.firstElementChild);
+      }
     } else if (root.parentElement !== menu || menu.firstElementChild !== root) {
       menu.insertBefore(root, menu.firstChild);
     }
