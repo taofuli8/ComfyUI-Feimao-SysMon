@@ -141,15 +141,21 @@ const CSS = `
   .fm-note.bad i { background: #e05c4a; }
   .fm-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; padding-top: 9px; border-top: 1px solid rgba(255,255,255,.09); font-size: 10px; color: #8c857a; }
 
-  /* 面板头右侧的模式切换按钮 */
-  .fm-panel-head-right { display: flex; align-items: center; gap: 10px; }
-  .fm-mode-btn {
-    padding: 3px 8px; font-size: 10px; font-weight: 650;
-    color: #d69e50; background: rgba(214,158,80,.1);
-    border: 1px solid rgba(214,158,80,.38); border-radius: 6px;
-    cursor: pointer; transition: background .15s ease, border-color .15s ease;
+  /* 面板头右侧：极简 / 完整 双按钮切换 */
+  .fm-panel-head-right { display: flex; align-items: center; gap: 9px; }
+  .fm-mode-switch {
+    display: inline-flex; align-items: center; gap: 2px;
+    padding: 2px; border-radius: 7px;
+    background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.1);
   }
-  .fm-mode-btn:hover { background: rgba(214,158,80,.22); border-color: rgba(214,158,80,.7); }
+  .fm-mode-btn {
+    padding: 2px 7px; font-size: 10px; line-height: 1.4; font-weight: 650;
+    color: #9d968b; background: transparent; border: 0; border-radius: 5px;
+    cursor: pointer; transition: background .15s ease, color .15s ease;
+  }
+  .fm-mode-btn:hover { color: #f0ede8; background: rgba(255,255,255,.08); }
+  .fm-mode-btn.active { color: #221f1b; background: #d69e50; }
+  .fm-mode-btn.active:hover { background: #e0b163; }
 
   /* 极简模式：双行胶囊监控条（显存 / 内存 + 全部卸） */
   .fm-slim {
@@ -222,18 +228,27 @@ const MODE_KEY = "feimao-sysmon-mode";
 let slimMode = false;
 try { slimMode = localStorage.getItem(MODE_KEY) === "slim"; } catch (err) { slimMode = false; }
 
-function applyMode(openDetail) {
+function setPanelOpen(open) {
+  if (!root || !panel) return;
+  root.classList.toggle("open", open);
+  panel.hidden = !open;
+}
+
+function applyMode(closePanelWhenSlim = false) {
   if (!root || !panel) return;
   root.classList.toggle("mode-slim", slimMode);
-  if (slimMode) {
-    root.classList.remove("open");
-    panel.hidden = true;
-  } else if (openDetail) {
-    root.classList.add("open");
-    panel.hidden = false;
+  // 切换成极简模式时默认收起面板；但极简模式下仍可通过 ⋮ 单独打开面板
+  if (closePanelWhenSlim && slimMode) setPanelOpen(false);
+  const slimBtn = root.querySelector("#fm-mode-slim");
+  const detailBtn = root.querySelector("#fm-mode-detail");
+  if (slimBtn) {
+    slimBtn.classList.toggle("active", slimMode);
+    slimBtn.setAttribute("aria-pressed", slimMode ? "true" : "false");
   }
-  const toggle = root.querySelector("#fm-mode-btn");
-  if (toggle) toggle.textContent = slimMode ? "详细模式" : "极简模式";
+  if (detailBtn) {
+    detailBtn.classList.toggle("active", !slimMode);
+    detailBtn.setAttribute("aria-pressed", slimMode ? "false" : "true");
+  }
   try { localStorage.setItem(MODE_KEY, slimMode ? "slim" : "detail"); } catch (err) { /* ignore */ }
 }
 
@@ -264,14 +279,17 @@ function buildUI() {
         <div class="fm-slim-row"><span class="fm-slim-label">内存</span><span class="fm-slim-bar"><b id="fm-slim-bar-mem"></b></span><span class="fm-slim-val" id="fm-slim-mem">--</span></div>
       </div>
       <button class="fm-slim-btn" id="fm-slim-free" type="button" title="一键卸载内存和显存">全部卸</button>
-      <button class="fm-slim-more" id="fm-slim-more" type="button" title="切回详细模式">⋮</button>
+      <button class="fm-slim-more" id="fm-slim-more" type="button" title="打开设置面板（保持当前显示模式）">⋮</button>
     </div>
     <div class="fm-toast" id="fm-toast"></div>
     <div class="fm-panel" id="fm-panel" hidden>
       <div class="fm-panel-head">
         <span class="fm-panel-title">系统资源</span>
         <span class="fm-panel-head-right">
-          <button class="fm-mode-btn" id="fm-mode-btn" type="button" title="切换到极简监控条">极简模式</button>
+          <span class="fm-mode-switch" role="group" aria-label="显示模式切换">
+            <button class="fm-mode-btn" id="fm-mode-slim" type="button" title="切换为极简监控条">极简</button>
+            <button class="fm-mode-btn" id="fm-mode-detail" type="button" title="切换为完整资源面板">完整</button>
+          </span>
           <span class="fm-live"><i></i>实时 · 每 2 秒刷新</span>
         </span>
       </div>
@@ -292,15 +310,12 @@ function buildUI() {
   const trigger = root.querySelector("#fm-trigger");
   trigger.addEventListener("click", (event) => {
     event.stopPropagation();
-    const open = root.classList.toggle("open");
-    panel.hidden = !open;
-    if (open) poll();
+    const willOpen = panel.hidden;
+    setPanelOpen(willOpen);
+    if (willOpen) poll();
   });
   const closePanel = (event) => {
-    if (root && !root.contains(event.target)) {
-      root.classList.remove("open");
-      panel.hidden = true;
-    }
+    if (root && !root.contains(event.target)) setPanelOpen(false);
   };
   // 捕获阶段 + pointerdown：画布/iframe 类区域只发 pointer 事件时也能收起面板
   ["pointerdown", "click"].forEach((type) => document.addEventListener(type, closePanel, true));
@@ -316,16 +331,23 @@ function buildUI() {
     event.stopPropagation();
     freeResources("all");
   });
-  root.querySelector("#fm-mode-btn").addEventListener("click", (event) => {
+  root.querySelector("#fm-mode-slim").addEventListener("click", (event) => {
     event.stopPropagation();
     slimMode = true;
-    applyMode();
+    applyMode(true);
   });
-  root.querySelector("#fm-slim-more").addEventListener("click", (event) => {
+  root.querySelector("#fm-mode-detail").addEventListener("click", (event) => {
     event.stopPropagation();
     slimMode = false;
-    applyMode(true);
+    applyMode();
     poll();
+  });
+  // ⋮ 只负责打开/收起面板，不再改变显示模式
+  root.querySelector("#fm-slim-more").addEventListener("click", (event) => {
+    event.stopPropagation();
+    const willOpen = panel.hidden;
+    setPanelOpen(willOpen);
+    if (willOpen) poll();
   });
   root.querySelector("#fm-slim-free").addEventListener("click", (event) => {
     event.stopPropagation();
@@ -360,16 +382,20 @@ function setGauge(key, value, sub) {
   subEl.textContent = sub;
 }
 
-// 极简条：显存显示「已用/总量 G」，内存显示「已用 G / 占用%」，与截图一致
-function setSlim(vram, mem, vramUsed, vramTotal, memUsed) {
+// 极简条：显存、内存统一显示「已用/总量 G」，百分比只由左侧彩色条表示
+function fmtSlimGB(gb) {
+  const n = Number(gb);
+  return (Number.isFinite(n) ? n : 0).toFixed(1);
+}
+function setSlim(vram, mem, vramUsed, vramTotal, memUsed, memTotal) {
   if (!root) return;
   const vv = root.querySelector("#fm-slim-vram");
   const mv = root.querySelector("#fm-slim-mem");
   const vb = root.querySelector("#fm-slim-bar-vram");
   const mb = root.querySelector("#fm-slim-bar-mem");
   if (!vv || !mv || !vb || !mb) return;
-  vv.textContent = vramUsed + "/" + vramTotal + "G";
-  mv.textContent = memUsed + "/" + Math.round(mem) + "%";
+  vv.textContent = fmtSlimGB(vramUsed) + "/" + fmtSlimGB(vramTotal) + "G";
+  mv.textContent = fmtSlimGB(memUsed) + "/" + fmtSlimGB(memTotal) + "G";
   const vp = Math.max(0, Math.min(100, vram));
   const mp = Math.max(0, Math.min(100, mem));
   vb.style.width = vp + "%";
@@ -393,6 +419,7 @@ async function poll() {
     const cpu = Number(data.cpu?.percent) || 0;
     const mem = Number(data.mem?.percent) || 0;
     const memUsed = Number(data.mem?.used_gb) || 0;
+    const memTotal = Number(data.mem?.total_gb) || 0;
     const gpuOk = Boolean(data.gpu?.ok);
     const gpu = gpuOk ? Number(data.gpu.percent) || 0 : 0;
     const vramTotal = Number(data.gpu?.vram_total_gb) || 0;
@@ -403,7 +430,7 @@ async function poll() {
     setMini("mem", mem);
     setMini("gpu", gpu);
     setMini("vram", vram);
-    setSlim(vram, mem, vramUsed, vramTotal, memUsed);
+    setSlim(vram, mem, vramUsed, vramTotal, memUsed, memTotal);
 
     if (panel && !panel.hidden) {
       setGauge("cpu", cpu, (data.cpu?.cores || 0) + " 核 · " + (data.cpu?.freq || 0) + " GHz");
